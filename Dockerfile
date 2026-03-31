@@ -1,15 +1,14 @@
 # ============================================
-# Stage 1: Builder (install dependencies)
+# Stage 1: Builder
 # ============================================
 FROM python:3.11-slim AS builder
 
-# Environment
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 WORKDIR /install
 
-# System dependencies (for faiss, torch, playwright)
+# Install system dependencies (FULL for Playwright + FAISS)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
@@ -24,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcomposite1 \
     libxdamage1 \
     libxrandr2 \
+    libxfixes3 \
     libgbm1 \
     libasound2 \
     libpango-1.0-0 \
@@ -33,26 +33,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy requirements
 COPY requirements.txt .
 
-# Install dependencies into a separate directory
+# Install Python dependencies
 RUN pip install --upgrade pip && \
     pip install --prefix=/install/deps --no-cache-dir -r requirements.txt
 
-# Install Playwright browsers
-RUN pip install playwright && playwright install chromium
+# Install Playwright + dependencies
+RUN pip install playwright && \
+    playwright install chromium && \
+    playwright install-deps
 
 # ============================================
-# Stage 2: Final Image (lightweight)
+# Stage 2: Final Image
 # ============================================
 FROM python:3.11-slim
 
-# Environment
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 WORKDIR /app
 
-# Install only runtime system dependencies
+# Runtime dependencies (IMPORTANT: include libxfixes3)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libnss3 \
     libnspr4 \
@@ -64,26 +65,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcomposite1 \
     libxdamage1 \
     libxrandr2 \
+    libxfixes3 \
     libgbm1 \
     libasound2 \
     libpango-1.0-0 \
     libcairo2 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed dependencies from builder
+# Copy dependencies
 COPY --from=builder /install/deps /usr/local
 
 # Copy Playwright browsers
 COPY --from=builder /root/.cache/ms-playwright /ms-playwright
 
-# Copy app
+# Copy project
 COPY . .
 
-# Remove unnecessary files
+# Cleanup
 RUN rm -rf __pycache__ *.pyc .env
 
 # Expose port
 EXPOSE 9000
 
-# Start app
+# Start FastAPI
 CMD ["uvicorn", "chatbot_api:app", "--host", "0.0.0.0", "--port", "9000"]
