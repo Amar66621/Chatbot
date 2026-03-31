@@ -18,56 +18,27 @@ def setup_production_data(base_url: str = os.getenv("BASE_URL", "https://venerab
     Performs the full production-ready ingestion process: 
     Crawl -> Clean -> Chunk -> Vector Embed.
     """
-    print(f"🚀 Starting Production Ingestion for: {base_url}")
-    
-    # 1. Crawl the website
-    from crawler import crawl as run_crawl
-    raw_data = run_crawl(base_url)
-    print(f"📄 Crawled {len(raw_data)} pages")
-    
-    if not raw_data:
-        print("❌ No data crawled! Check if the website is running.")
-        return
-    
-    # 2. Clean the crawled data
-    from cleaner import TextCleaner
-    cleaner = TextCleaner()
-    cleaned_data = cleaner.clean_data(raw_data)
-    print(f"🧹 Cleaned {len(cleaned_data)} pages")
-    
-    with open("cleaned_data.json", "w", encoding="utf-8") as f:
-        json.dump(cleaned_data, f, indent=2, ensure_ascii=False)
-    
-    if not cleaned_data:
-        print("❌ No data after cleaning! Cleaner might be too aggressive.")
-        return
-    
-    # 3. Chunk the cleaned data
-    from chunker import TextChunker
-    chunker = TextChunker()
-    chunks = chunker.create_chunks(cleaned_data, is_web=True)
-    print(f"✂️ Created {len(chunks)} chunks")
-    
-    with open("chunks.json", "w", encoding="utf-8") as f:
-        json.dump(chunks, f, indent=2, ensure_ascii=False)
-    
-    if not chunks:
-        print("❌ No chunks created!")
-        return
-    
-    # 4. Generate embeddings
-    from vector_store import VectorStore
-    vector_store = VectorStore()
-    vector_store.create_embeddings_from_chunks(chunks, "embeddings.json")
-    
-    print("✅ Ingestion complete! Data is now ready for production search.")
+    try:
+        print(f"🚀 Starting Production Ingestion for: {base_url}")
+        
+        # 1. Crawl the website (this automatically saves to raw_data.json)
+        from crawler import crawl as run_crawl
+        run_crawl(base_url)
+        
+        # 2. Run unified ingestion (handles web data + local docs)
+        import ingest
+        ingest.main()
+        
+        print("✅ Ingestion complete! Data is now ready for production search.")
+    except Exception as e:
+        print(f"❌ Ingestion error: {e}")
 
 
-def _initialize_components():
+def _initialize_components(force: bool = False):
     """Initializes search and LLM components if they haven't been loaded yet."""
     global _vector_store, _keyword_search, _hybrid_search, _reranker, _llm
     
-    if _llm is None:
+    if _llm is None or force:
         # Auto-run ingestion if data files are missing
         if not os.path.exists("embeddings.json") or not os.path.exists("chunks.json"):
             print("📁 Data files not found. Running ingestion...")
@@ -95,9 +66,9 @@ def _initialize_components():
             print("❌ Failed to create data files during ingestion.")
 
 
-def run_pipeline(query: str, top_k: int = 5):
+def run_pipeline(query: str, top_k: int = 5, force_reload: bool = False):
     """Main pipeline: Search -> Rerank -> Generate Answer"""
-    _initialize_components()
+    _initialize_components(force=force_reload)
 
     if _llm is None:
         return {

@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from pydantic import BaseModel
+from pydantic import BaseModel, main
 from typing import Optional, List
 import os
 import asyncio
@@ -17,16 +17,9 @@ async def lifespan(app: FastAPI):
     print("🚀 Server starting... Initializing system...")
 
     try:
-        # 🔹 Run ingestion automatically
-        print("🧩 Checking data files...")
-        if not os.path.exists("embeddings.json") or not os.path.exists("chunks.json"):
-            print("🪄 Running automatic ingestion...")
-            setup_production_data()
-        else:
-            print("✅ Data files already exist — skipping ingestion.")
-
         # 🔹 Pre-initialize pipeline components (force load all modules)
-        print("⚙️ Preloading pipeline components...")
+        # This will automatically run ingestion if data files are missing
+        print("⚙️ Initializing pipeline (warmup)...")
         _ = run_pipeline("System warmup query")  # this will auto-initialize everything
         print("✅ Pipeline ready to serve queries!")
 
@@ -81,10 +74,10 @@ def health():
 def run_ingestion():
     """Manual re-ingestion endpoint (optional)."""
     try:
-        ingest.main()
-        # Re-run setup again to reload vector and hybrid search
+        # 1. Run the full ingestion process
         setup_production_data()
-        print("✅ Ingestion completed successfully and system reloaded.")
+        # 2. Force the pipeline to reload the new embeddings into memory
+        run_pipeline("re-init", force_reload=True)
         return {"status": "Ingestion completed successfully ✅"}
     except Exception as e:
         return {"error": str(e)}
@@ -98,12 +91,9 @@ async def ask_endpoint(payload: QueryRequest):
 
     loop = asyncio.get_event_loop()
 
-    ingest_task = loop.run_in_executor(None, ingest.main)
     pipeline_task = loop.run_in_executor(
         None, run_pipeline, payload.query, payload.top_k or 5
     )
-
-    await ingest_task
     result = await pipeline_task
 
     return ChatResponse(
